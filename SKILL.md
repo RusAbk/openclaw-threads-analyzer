@@ -13,8 +13,8 @@ Use this skill when the user asks to:
 
 ## Prerequisites
 
-- Python 3.10+
-- `threads-api` and dependencies installed (`pip install -r requirements.txt`)
+- Python 3.10-3.12 recommended
+- `threads-api` and dependencies installed (`python3 -m pip install -r requirements.txt`)
 - Instagram credentials (for Threads API authentication)
 - `.env` file with `INSTAGRAM_USERNAME` and `INSTAGRAM_PASSWORD`
 
@@ -22,7 +22,7 @@ Use this skill when the user asks to:
 
 1. Install dependencies:
    ```bash
-   cd ~/.openclaw/skills/openclaw-threads-analyzer && pip install -r requirements.txt
+   cd ~/.openclaw/skills/openclaw-threads-analyzer && python3 -m pip install -r requirements.txt
    ```
 
 2. Create `.env` file:
@@ -36,7 +36,7 @@ Use this skill when the user asks to:
 ### Analyze a profile
 
 ```bash
-python src/profile_analyzer.py <username>
+python3 src/profile_analyzer.py <username>
 ```
 
 Fetches profile info, threads, and engagement metrics. Saves raw data to `data/`.
@@ -44,7 +44,7 @@ Fetches profile info, threads, and engagement metrics. Saves raw data to `data/`
 ### Get content recommendations
 
 ```bash
-python src/topic_generator.py <username> [topic]
+python3 src/topic_generator.py <username> [topic]
 ```
 
 Analyzes content patterns, extracts keywords, categorizes posts, and generates:

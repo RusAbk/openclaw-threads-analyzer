@@ -1,6 +1,11 @@
 threads-api>=1.0.0
 python-dotenv>=1.0.0
 rich>=13.0.0
+cryptography>=41.0.2
+instagrapi==1.17.13
+colorama>=0.4.6
+pydantic>=1.10,<2
+requests>=2.26.0
 pandas>=2.0.0
 matplotlib>=3.7.0
 wordcloud>=1.9.0

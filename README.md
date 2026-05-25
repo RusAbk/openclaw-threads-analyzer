@@ -14,7 +14,7 @@ Analyze Threads profiles, understand what content works, and get AI-powered reco
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.10-3.12 recommended
 - Instagram account (for Threads API authentication)
 
 ## Installation
@@ -22,7 +22,7 @@ Analyze Threads profiles, understand what content works, and get AI-powered reco
 ```bash
 git clone https://github.com/<your-username>/openclaw-threads-analyzer.git
 cd openclaw-threads-analyzer
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your Instagram credentials
 ```
@@ -32,19 +32,19 @@ cp .env.example .env
 ### Analyze a profile
 
 ```bash
-python src/profile_analyzer.py username
+python3 src/profile_analyzer.py username
 ```
 
 ### Get content recommendations
 
 ```bash
-python src/topic_generator.py username
+python3 src/topic_generator.py username
 ```
 
 ### Get topic-specific outline
 
 ```bash
-python src/topic_generator.py username "your topic here"
+python3 src/topic_generator.py username "your topic here"
 ```
 
 ## How it works

@@ -3,16 +3,23 @@ Profile analyzer — fetches and analyzes a Threads user profile.
 """
 import asyncio
 import json
+import os
 from datetime import datetime
 from pathlib import Path
-from collections import Counter
 
 from rich.console import Console
 from rich.table import Table
-from rich.panel import Panel
 from rich import box
 
-from threads_api import get_api, ensure_logged_in, get_user_profile, get_user_threads, get_user_replies, close_api
+from threads_client import (
+    close_api,
+    ensure_logged_in,
+    get_api,
+    get_user_profile,
+    get_user_threads,
+    thread_to_post_data,
+    to_plain,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
@@ -22,34 +29,13 @@ console = Console()
 
 def serialize_profile(profile):
     """Convert profile object to dict for JSON serialization."""
-    if hasattr(profile, '__dict__'):
-        result = {}
-        for k, v in profile.__dict__.items():
-            if isinstance(v, (str, int, float, bool, type(None))):
-                result[k] = v
-            elif isinstance(v, list):
-                result[k] = [str(item) for item in v]
-            else:
-                result[k] = str(v)
-        return result
-    return str(profile)
+    profile_data = to_plain(profile)
+    return profile_data if isinstance(profile_data, dict) else {"raw": profile_data}
 
 
 def serialize_thread(thread):
     """Convert thread object to dict."""
-    if hasattr(thread, '__dict__'):
-        result = {}
-        for k, v in thread.__dict__.items():
-            if isinstance(v, (str, int, float, bool, type(None))):
-                result[k] = v
-            elif isinstance(v, list):
-                result[k] = [str(item) for item in v]
-            elif isinstance(v, datetime):
-                result[k] = v.isoformat()
-            else:
-                result[k] = str(v)
-        return result
-    return str(thread)
+    return thread_to_post_data(thread)
 
 
 async def analyze_profile(username: str, max_posts: int = 50):
@@ -57,63 +43,63 @@ async def analyze_profile(username: str, max_posts: int = 50):
     console.print(f"\n[bold cyan]🔍 Analyzing Threads profile: @{username}[/bold cyan]\n")
 
     api, ig_user, ig_pass = get_api()
-    await ensure_logged_in(api, ig_user, ig_pass)
+    try:
+        await ensure_logged_in(api, ig_user, ig_pass)
 
-    # 1. Get profile info
-    console.print("[yellow]Fetching profile...[/yellow]")
-    profile = await get_user_profile(api, username)
-    if not profile:
-        console.print(f"[red]Profile @{username} not found[/red]")
+        # 1. Get profile info
+        console.print("[yellow]Fetching profile...[/yellow]")
+        profile = await get_user_profile(api, username)
+        if not profile:
+            console.print(f"[red]Profile @{username} not found[/red]")
+            return None
+
+        profile_data = serialize_profile(profile)
+
+        # Display profile
+        table = Table(title=f"Profile: @{username}", box=box.ROUNDED)
+        table.add_column("Field", style="cyan")
+        table.add_column("Value", style="white")
+
+        for key, value in profile_data.items():
+            if key.startswith('_'):
+                continue
+            table.add_row(key, str(value)[:100])
+
+        console.print(table)
+
+        # 2. Get user's threads
+        console.print(f"\n[yellow]Fetching up to {max_posts} threads...[/yellow]")
+        user_id = profile_data.get('pk') or profile_data.get('id')
+        if not user_id:
+            console.print("[red]Could not determine user ID[/red]")
+            return None
+
+        threads = await get_user_threads(api, user_id, max_posts)
+        console.print(f"[green]Found {len(threads)} threads[/green]")
+
+        # 3. Analyze threads
+        threads_data = [serialize_thread(t) for t in threads]
+
+        # Save raw data
+        output = {
+            "profile": profile_data,
+            "threads": threads_data,
+            "analyzed_at": datetime.now().isoformat(),
+        }
+
+        output_file = DATA_DIR / f"profile_{username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(output, f, ensure_ascii=False, indent=2, default=str)
+
+        console.print(f"\n[green]Data saved to {output_file}[/green]")
+
+        # 4. Engagement analysis
+        if threads_data:
+            analyze_engagement(threads_data)
+
+        return output
+    finally:
         await close_api(api)
-        return None
-
-    profile_data = serialize_profile(profile)
-
-    # Display profile
-    table = Table(title=f"Profile: @{username}", box=box.ROUNDED)
-    table.add_column("Field", style="cyan")
-    table.add_column("Value", style="white")
-
-    for key, value in profile_data.items():
-        if key.startswith('_'):
-            continue
-        table.add_row(key, str(value)[:100])
-
-    console.print(table)
-
-    # 2. Get user's threads
-    console.print(f"\n[yellow]Fetching up to {max_posts} threads...[/yellow]")
-    user_id = profile_data.get('pk') or profile_data.get('id')
-    if not user_id:
-        console.print("[red]Could not determine user ID[/red]")
-        await close_api(api)
-        return None
-
-    threads = await get_user_threads(api, user_id, max_posts)
-    console.print(f"[green]Found {len(threads)} threads[/green]")
-
-    # 3. Analyze threads
-    threads_data = [serialize_thread(t) for t in threads]
-
-    # Save raw data
-    output = {
-        "profile": profile_data,
-        "threads": threads_data,
-        "analyzed_at": datetime.now().isoformat(),
-    }
-
-    output_file = DATA_DIR / f"profile_{username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    with open(output_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, ensure_ascii=False, indent=2, default=str)
-
-    console.print(f"\n[green]Data saved to {output_file}[/green]")
-
-    # 4. Engagement analysis
-    if threads_data:
-        analyze_engagement(threads_data)
-
-    await close_api(api)
-    return output
 
 
 def analyze_engagement(threads_data):

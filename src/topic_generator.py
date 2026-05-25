@@ -4,6 +4,7 @@ Analyzes profile data and suggests topics, theses, and content strategies.
 """
 import json
 import asyncio
+import os
 from datetime import datetime
 from pathlib import Path
 from collections import Counter
@@ -15,9 +16,19 @@ from rich.panel import Panel
 from rich import box
 from rich.markdown import Markdown
 
-from threads_api import get_api, ensure_logged_in, get_user_profile, get_user_threads, get_timeline, close_api
+from threads_client import (
+    close_api,
+    ensure_logged_in,
+    get_api,
+    get_timeline,
+    get_user_profile,
+    get_user_threads,
+    thread_to_post_data,
+    to_plain,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
+DATA_DIR.mkdir(exist_ok=True)
 console = Console()
 
 
@@ -171,108 +182,106 @@ async def analyze_and_recommend(username: str, topic: str = None):
     console.print(f"\n[bold cyan]🧠 Content Analysis & Recommendations for @{username}[/bold cyan]\n")
 
     api, ig_user, ig_pass = get_api()
-    await ensure_logged_in(api, ig_user, ig_pass)
+    try:
+        await ensure_logged_in(api, ig_user, ig_pass)
 
-    # Get data
-    console.print("[yellow]Fetching profile data...[/yellow]")
-    profile = await get_user_profile(api, username)
-    if not profile:
-        console.print(f"[red]Profile @{username} not found[/red]")
+        # Get data
+        console.print("[yellow]Fetching profile data...[/yellow]")
+        profile = await get_user_profile(api, username)
+        if not profile:
+            console.print(f"[red]Profile @{username} not found[/red]")
+            return
+
+        raw_profile_data = to_plain(profile)
+        profile_data = raw_profile_data if isinstance(raw_profile_data, dict) else {}
+
+        user_id = profile_data.get('pk') or profile_data.get('id')
+        threads = await get_user_threads(api, user_id, 100) if user_id else []
+        threads_data = [thread_to_post_data(t) for t in threads]
+
+        # Also get timeline for trend analysis
+        console.print("[yellow]Fetching timeline for trends...[/yellow]")
+        timeline = await get_timeline(api, 30)
+        timeline_texts = []
+        for t in timeline:
+            item = to_plain(t)
+            posts = item.get("posts", []) if isinstance(item, dict) else []
+            for post in posts:
+                caption = post.get("caption") or {}
+                text = caption.get("text", "") or ""
+                timeline_texts.append(text)
+
+        # Extract keywords from user's posts
+        user_texts = [t.get('text', '') or '' for t in threads_data]
+        keywords = extract_keywords(user_texts)
+
+        # Categorize content
+        categories = categorize_content(threads_data)
+
+        # Display content categories
+        console.print("\n[bold cyan]📊 Content Categories[/bold cyan]\n")
+        cat_table = Table(box=box.ROUNDED)
+        cat_table.add_column("Category", style="cyan")
+        cat_table.add_column("Count", style="green")
+        cat_table.add_column("Bar", style="yellow")
+
+        for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True):
+            bar = "█" * count
+            cat_table.add_row(cat, str(count), bar)
+
+        console.print(cat_table)
+
+        # Display top keywords
+        if keywords:
+            console.print("\n[bold cyan]🔑 Top Keywords[/bold cyan]\n")
+            kw_table = Table(box=box.ROUNDED)
+            kw_table.add_column("Keyword", style="cyan")
+            kw_table.add_column("Frequency", style="green")
+
+            for word, count in keywords[:15]:
+                kw_table.add_row(word, str(count))
+
+            console.print(kw_table)
+
+        # Generate suggestions
+        suggestions = generate_topic_suggestions(profile_data, threads_data, keywords, categories)
+
+        console.print("\n[bold cyan]💡 Recommendations[/bold cyan]\n")
+        for title, text in suggestions:
+            console.print(Panel(text, title=title, box=box.ROUNDED))
+
+        # Generate theses
+        theses = generate_thread_theses(profile_data, threads_data, keywords, topic)
+
+        console.print("\n[bold cyan]✍️ Suggested Thread Topics[/bold cyan]\n")
+        for i, thesis in enumerate(theses, 1):
+            console.print(f"  {i}. {thesis}")
+
+        # If specific topic requested, generate detailed outline
+        if topic:
+            console.print(f"\n[bold cyan]📋 Detailed Outline: {topic}[/bold cyan]\n")
+            outline = generate_detailed_outline(topic, keywords, categories)
+            console.print(Markdown(outline))
+
+        # Save analysis
+        analysis = {
+            "username": username,
+            "analyzed_at": datetime.now().isoformat(),
+            "keywords": keywords,
+            "categories": categories,
+            "suggestions": suggestions,
+            "theses": theses,
+        }
+
+        output_file = DATA_DIR / f"analysis_{username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(analysis, f, ensure_ascii=False, indent=2, default=str)
+
+        console.print(f"\n[green]Analysis saved to {output_file}[/green]")
+
+        return analysis
+    finally:
         await close_api(api)
-        return
-
-    profile_data = {}
-    if hasattr(profile, '__dict__'):
-        profile_data = {k: v for k, v in profile.__dict__.items() if not k.startswith('_')}
-
-    user_id = profile_data.get('pk') or profile_data.get('id')
-    threads = await get_user_threads(api, user_id, 100) if user_id else []
-    threads_data = []
-    for t in threads:
-        if hasattr(t, '__dict__'):
-            threads_data.append({k: v for k, v in t.__dict__.items() if not k.startswith('_')})
-        else:
-            threads_data.append(str(t))
-
-    # Also get timeline for trend analysis
-    console.print("[yellow]Fetching timeline for trends...[/yellow]")
-    timeline = await get_timeline(api, 30)
-    timeline_texts = []
-    for t in timeline:
-        if hasattr(t, '__dict__'):
-            text = t.__dict__.get('text', '') or ''
-            timeline_texts.append(text)
-
-    # Extract keywords from user's posts
-    user_texts = [t.get('text', '') or '' for t in threads_data]
-    keywords = extract_keywords(user_texts)
-
-    # Categorize content
-    categories = categorize_content(threads_data)
-
-    # Display content categories
-    console.print("\n[bold cyan]📊 Content Categories[/bold cyan]\n")
-    cat_table = Table(box=box.ROUNDED)
-    cat_table.add_column("Category", style="cyan")
-    cat_table.add_column("Count", style="green")
-    cat_table.add_column("Bar", style="yellow")
-
-    for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True):
-        bar = "█" * count
-        cat_table.add_row(cat, str(count), bar)
-
-    console.print(cat_table)
-
-    # Display top keywords
-    if keywords:
-        console.print("\n[bold cyan]🔑 Top Keywords[/bold cyan]\n")
-        kw_table = Table(box=box.ROUNDED)
-        kw_table.add_column("Keyword", style="cyan")
-        kw_table.add_column("Frequency", style="green")
-
-        for word, count in keywords[:15]:
-            kw_table.add_row(word, str(count))
-
-        console.print(kw_table)
-
-    # Generate suggestions
-    suggestions = generate_topic_suggestions(profile_data, threads_data, keywords, categories)
-
-    console.print("\n[bold cyan]💡 Recommendations[/bold cyan]\n")
-    for title, text in suggestions:
-        console.print(Panel(text, title=title, box=box.ROUNDED))
-
-    # Generate theses
-    theses = generate_thread_theses(profile_data, threads_data, keywords, topic)
-
-    console.print("\n[bold cyan]✍️ Suggested Thread Topics[/bold cyan]\n")
-    for i, thesis in enumerate(theses, 1):
-        console.print(f"  {i}. {thesis}")
-
-    # If specific topic requested, generate detailed outline
-    if topic:
-        console.print(f"\n[bold cyan]📋 Detailed Outline: {topic}[/bold cyan]\n")
-        outline = generate_detailed_outline(topic, keywords, categories)
-        console.print(Markdown(outline))
-
-    # Save analysis
-    analysis = {
-        "username": username,
-        "analyzed_at": datetime.now().isoformat(),
-        "keywords": keywords,
-        "categories": categories,
-        "suggestions": suggestions,
-        "theses": theses,
-    }
-
-    output_file = DATA_DIR / f"analysis_{username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    with open(output_file, 'w', encoding='utf-8') as f:
-        json.dump(analysis, f, ensure_ascii=False, indent=2, default=str)
-
-    console.print(f"\n[green]Analysis saved to {output_file}[/green]")
-
-    await close_api(api)
-    return analysis
 
 
 def generate_detailed_outline(topic, keywords, categories):
